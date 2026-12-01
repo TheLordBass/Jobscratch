@@ -281,8 +281,9 @@ function SearchForm({ search }: { search: ReturnType<typeof useHelperSearch> }) 
   const withLinkedIn = sites.includes("linkedin");
   // LinkedIn is only spaced out when there's more than one search to space.
   const paced = withLinkedIn && linkedinPace > 0 && count > 1;
-  // About 5 seconds a search plus the 3-second pause; full LinkedIn descriptions take much longer, and
-  // spaced-out LinkedIn searches run after the others, the chosen gap apart.
+  // About 5 seconds a search plus the 3-second pause. Full LinkedIn descriptions mean reading each new
+  // job's page, a few seconds apart (pages read by earlier runs are remembered); spaced-out LinkedIn
+  // searches run after the others, the chosen gap apart.
   const linkedInEach = 10 + (linkedinDescriptions ? 25 : 0);
   const seconds = paced
     ? (sites.length > 1 ? count * 8 : 0) + count * (linkedInEach + linkedinPace * 60)
@@ -460,7 +461,7 @@ function SearchForm({ search }: { search: ReturnType<typeof useHelperSearch> }) 
               checked={linkedinDescriptions}
               onChange={(e) => setLinkedinDescriptions(e.target.checked)}
             />
-            Full LinkedIn descriptions (slower)
+            Full LinkedIn descriptions (slower: each new job&apos;s page is read, a few seconds apart)
           </label>
         )}
         {withLinkedIn && count > 1 && (

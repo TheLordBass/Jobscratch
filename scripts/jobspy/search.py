@@ -17,9 +17,12 @@ results are merged into one file without duplicates.
 """
 
 import argparse
+import gzip
 import json
 import logging
+import os
 import random
+import re
 import sys
 import time
 from collections import Counter
@@ -89,7 +92,8 @@ def parse_args():
     parser.add_argument(
         "--linkedin-descriptions",
         action="store_true",
-        help="also fetch full LinkedIn descriptions (much slower, and more likely to be blocked)",
+        help="also fetch full LinkedIn descriptions: each new job's page, a few seconds apart (slower; "
+        "pages read before are remembered for two weeks, in linkedin-pages.json.gz)",
     )
     parser.add_argument(
         "--pause",
@@ -148,7 +152,9 @@ def search_once(scrape_jobs, args, term, location, sites=None):
             hours_old=args.hours,
             country_indeed=args.country,
             is_remote=args.remote,
-            linkedin_fetch_description=args.linkedin_descriptions,
+            # Never here: JobSpy would open every job's page straight after the search, with no gap,
+            # which is what makes LinkedIn turn the run away. LinkedInPages reads the new ones instead.
+            linkedin_fetch_description=False,
             description_format="html",
             verbose=1,
         )
@@ -209,6 +215,158 @@ def results_file(terms, locations, records, lists=None):
     }
 
 
+# Full LinkedIn descriptions. A search's results only have each job's title, company and link; the
+# description is on the job's own page. Most jobs a morning run finds were found by earlier runs too,
+# so each page is read once, a few seconds after the one before, and what it said is remembered for
+# PAGES_KEEP_DAYS. Reading every page straight after each search, as JobSpy does, means hundreds of
+# requests a run, and LinkedIn turns the run away.
+PAGES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "linkedin-pages.json.gz")
+PAGES_KEEP_DAYS = 14
+# Seconds between two pages (picked at random in this range).
+PAGE_GAP = (4, 8)
+# After LinkedIn turns away this many pages in a run, the rest are left for the next run.
+PAGE_BLOCKS = 2
+# The fields of a JobScratch record that a job's page fills in.
+PAGE_FIELDS = ["description", "job_type", "min_amount", "max_amount", "currency", "interval", "company_logo"]
+LINKEDIN_JOB = re.compile(r"linkedin\.com/jobs/view/(\d+)")
+
+
+class PageWatch(logging.Handler):
+    """Notices LinkedIn turning a job page away, which JobSpy logs as a warning."""
+
+    def __init__(self):
+        super().__init__(logging.WARNING)
+        self.blocked = False
+
+    def emit(self, record):
+        message = record.getMessage()
+        if "status code 429" in message or "status code 999" in message:
+            self.blocked = True
+
+
+def read_linkedin_page():
+    """
+    A reader for one LinkedIn job page, with JobSpy: given the job's id, the PAGE_FIELDS the page
+    shows, {} when it can't be read, or None when LinkedIn turned it away.
+    """
+    from jobspy.linkedin import LinkedIn
+    from jobspy.model import DescriptionFormat, ScraperInput
+
+    scraper = LinkedIn()
+    scraper.scraper_input = ScraperInput(description_format=DescriptionFormat.HTML)
+    linkedin_log = logging.getLogger("JobSpy:LinkedIn")
+
+    def read(job_id):
+        watch = PageWatch()
+        linkedin_log.addHandler(watch)
+        try:
+            details = scraper._fetch_details(job_id)
+        finally:
+            linkedin_log.removeHandler(watch)
+        if watch.blocked:
+            return None
+        fields = {}
+        if details.get("description"):
+            fields["description"] = details["description"]
+        if details.get("job_type"):
+            fields["job_type"] = ", ".join(job_type.value[0] for job_type in details["job_type"])
+        pay = details.get("compensation")
+        if pay and (pay.min_amount or pay.max_amount):
+            fields.update(
+                min_amount=pay.min_amount,
+                max_amount=pay.max_amount,
+                currency=pay.currency,
+                interval=pay.interval.value if pay.interval else None,
+            )
+        if details.get("company_logo"):
+            fields["company_logo"] = details["company_logo"]
+        return fields
+
+    return read
+
+
+class LinkedInPages:
+    """
+    Fills in LinkedIn jobs' descriptions: from what their pages said before, or by reading the pages
+    of jobs not seen before, one at a time. What was read is kept in `path` (None: not kept).
+    """
+
+    def __init__(self, path=PAGES_FILE, read=None, gap=PAGE_GAP, now=None):
+        self.path = path
+        self.read = read
+        self.gap = gap
+        self.now = now or (lambda: datetime.now(timezone.utc))
+        self.blocks = 0
+        self.changed = False
+        self.known = self.load()
+
+    def load(self):
+        if not self.path or not os.path.exists(self.path):
+            return {}
+        try:
+            with gzip.open(self.path, "rt", encoding="utf-8") as file:
+                known = json.load(file)
+        except (OSError, ValueError):
+            return {}  # Unreadable: the pages are read again.
+        oldest = (self.now() - timedelta(days=PAGES_KEEP_DAYS)).isoformat()
+        return {
+            job_id: page
+            for job_id, page in known.items()
+            if isinstance(page, dict) and isinstance(page.get("fields"), dict) and page.get("at", "") >= oldest
+        }
+
+    def save(self):
+        if not self.path or not self.changed:
+            return
+        try:
+            with gzip.open(self.path + ".tmp", "wt", encoding="utf-8") as file:
+                json.dump(self.known, file, ensure_ascii=False)
+            os.replace(self.path + ".tmp", self.path)
+            self.changed = False
+        except OSError as error:
+            log(f"    Couldn't keep the LinkedIn pages read: {error}")
+
+    def describe(self, records, wait):
+        """
+        Fills in the LinkedIn records without a description, reading new jobs' pages with
+        wait(seconds, waiting_for) between them (False when the run's been stopped). Returns
+        (pages read, filled in from earlier runs, left without).
+        """
+        read = remembered = left = 0
+        first = True
+        for record in records:
+            match = LINKEDIN_JOB.search(record.get("job_url") or "")
+            if record.get("site") != "linkedin" or record.get("description") or not match:
+                continue
+            job_id = match.group(1)
+            page = self.known.get(job_id)
+            if page is not None:
+                remembered += 1
+            elif self.blocks < PAGE_BLOCKS:
+                if not first and not wait(random.uniform(*self.gap), "the next LinkedIn job page"):
+                    self.blocks = PAGE_BLOCKS  # Stopped: no more pages this run.
+                else:
+                    first = False
+                    if self.read is None:
+                        self.read = read_linkedin_page()
+                    fields = self.read(job_id)
+                    if fields is None:
+                        self.blocks += 1
+                    elif fields.get("description"):
+                        page = {"at": self.now().isoformat(), "fields": fields}
+                        self.known[job_id] = page
+                        self.changed = True
+                        read += 1
+            if page is None:
+                left += 1
+                continue
+            for field, value in page["fields"].items():
+                if value is not None and field in PAGE_FIELDS:
+                    record[field] = value
+        self.save()
+        return read, remembered, left
+
+
 # When LinkedIn turns a paced search away: minutes to wait before trying it again, longer each time
 # in a row. After this many blocks in a row, the rest of the LinkedIn searches are skipped.
 LINKEDIN_COOLDOWNS = [10, 20, 30]
@@ -249,6 +407,11 @@ def run_searches(scrape_jobs, args, on_progress=None, should_stop=None, on_found
         steps += [(term, place, ["linkedin"]) for term, place in searches]
     is_slow = lambda step: paced and step[2] == ["linkedin"]  # noqa: E731
     status = on_status or (lambda **fields: None)
+    pages = (
+        LinkedInPages(getattr(args, "linkedin_pages_file", PAGES_FILE), getattr(args, "linkedin_page_reader", None))
+        if getattr(args, "linkedin_descriptions", False) and "linkedin" in args.sites
+        else None
+    )
     stopped = lambda: bool(should_stop and should_stop())  # noqa: E731
     took = {"fast": [], "slow": []}
 
@@ -344,6 +507,15 @@ def run_searches(scrape_jobs, args, on_progress=None, should_stop=None, on_found
             status(endsAround=ends_around(index, minutes * 60))
             if not wait(minutes * 60, "LinkedIn to stop blocking"):
                 break
+
+        if pages and any(record.get("site") == "linkedin" for record in records) and not stopped():
+            had_blocks = pages.blocks
+            read, remembered, left = pages.describe(records, wait)
+            if read or remembered or left:
+                note = f", {left} left without for the next run" if left else ""
+                log(f"    LinkedIn descriptions: {read} pages read, {remembered} from earlier runs{note}")
+            if pages.blocks >= PAGE_BLOCKS > had_blocks:
+                log("    LinkedIn turned job pages away, so the rest of this run's LinkedIn jobs go without descriptions.")
 
         new = 0
         names = names_for.get((term.lower(), location.lower()), [])
