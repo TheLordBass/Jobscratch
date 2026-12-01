@@ -7,7 +7,10 @@ Checks the search loop in search.py with a stand-in for JobSpy, so no site is co
 
 import json
 import logging
+import os
+import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 import search
@@ -176,6 +179,91 @@ class DroppedConnection(unittest.TestCase):
 
         search.run_searches(empty, options(search=["Analyst"]), online=lambda: True)
         self.assertEqual(calls, ["Analyst"])
+
+
+class LinkedInDescriptions(unittest.TestCase):
+    """Full LinkedIn descriptions: only new jobs' pages are read, and what they said is remembered."""
+
+    def setUp(self):
+        search.log = lambda message: None
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.file = os.path.join(self.folder.name, "pages.json.gz")
+        self.reads = []
+        self.blocked = set()
+
+    def jobspy(self, ids):
+        """Finds LinkedIn jobs with these ids for every search, and records what it was asked."""
+        asked = []
+
+        def scrape(site_name, search_term, **options):
+            asked.append(options)
+            return FakeFrame(
+                [{"site": "linkedin", "job_url": f"https://www.linkedin.com/jobs/view/{i}", "title": f"Job {i}"} for i in ids]
+            )
+
+        scrape.asked = asked
+        return scrape
+
+    def read(self, job_id):
+        self.reads.append(job_id)
+        if job_id in self.blocked:
+            return None
+        return {"description": f"<p>All about job {job_id}</p>" + "x" * 600, "job_type": "fulltime"}
+
+    def run_with(self, ids, now=None, **overrides):
+        scrape = self.jobspy(ids)
+        settings = dict(
+            search=["Analyst"],
+            sites=["linkedin"],
+            linkedin_descriptions=True,
+            linkedin_pages_file=self.file,
+            linkedin_page_reader=self.read,
+        )
+        args = options(**{**settings, **overrides})
+        original = search.PAGE_GAP
+        search.PAGE_GAP = (0, 0)
+        try:
+            document, _ = search.run_searches(scrape, args)
+        finally:
+            search.PAGE_GAP = original
+        return document["jobs"], scrape.asked
+
+    def test_searches_dont_open_every_page_and_new_pages_are_read_one_by_one(self):
+        jobs, asked = self.run_with(["1", "2"])
+        self.assertTrue(all(options["linkedin_fetch_description"] is False for options in asked))
+        self.assertEqual(self.reads, ["1", "2"])
+        self.assertTrue(jobs[0]["description"].startswith("<p>All about job 1"))
+        self.assertEqual(jobs[0]["job_type"], "fulltime")
+
+    def test_pages_read_by_an_earlier_run_arent_read_again(self):
+        self.run_with(["1", "2"])
+        self.reads.clear()
+        jobs, _ = self.run_with(["2", "3"])
+        self.assertEqual(self.reads, ["3"])
+        self.assertTrue(all(job.get("description") for job in jobs))
+
+    def test_pages_are_forgotten_after_two_weeks(self):
+        self.run_with(["1"])
+        self.reads.clear()
+        later = datetime.now(timezone.utc) + timedelta(days=search.PAGES_KEEP_DAYS + 1)
+        pages = search.LinkedInPages(self.file, self.read, gap=(0, 0), now=lambda: later)
+        self.assertEqual(pages.known, {})
+
+    def test_after_linkedin_turns_pages_away_the_rest_go_without_and_are_read_next_time(self):
+        self.blocked = {"1", "2"}
+        jobs, _ = self.run_with(["1", "2", "3"])
+        self.assertEqual(self.reads, ["1", "2"])
+        self.assertFalse(any(job.get("description") for job in jobs))
+        self.blocked = set()
+        self.reads.clear()
+        jobs, _ = self.run_with(["1", "2", "3"])
+        self.assertEqual(self.reads, ["1", "2", "3"])
+
+    def test_without_the_option_no_pages_are_read(self):
+        jobs, _ = self.run_with(["1"], linkedin_descriptions=False)
+        self.assertEqual(self.reads, [])
+        self.assertIsNone(jobs[0].get("description"))
 
 
 if __name__ == "__main__":
