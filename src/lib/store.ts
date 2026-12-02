@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { ApplicationAnswer, ApplicationDetails, ExtraSkill, MatchAnalysis, TailorOptions } from "@/lib/ai/prompts";
 import { dismissKeys, findSavedCopy, mergeJobs, repairSiteTitle, savedCopyIndex } from "@/lib/import";
-import { DEFAULT_JOBSPY_SEARCH, type HelperSearch } from "@/lib/jobspy-helper";
+import { DEFAULT_JOBSPY_SEARCH, type HelperSearch, type JobspySite } from "@/lib/jobspy-helper";
 import type { JobspyList } from "@/lib/jobspy-lists";
 import type { CvVersion } from "@/lib/cvs";
 import { DEFAULT_MORNING_PREP, type MorningPrepSettings } from "@/lib/morning-prep";
@@ -90,6 +90,8 @@ export interface Settings {
   jobspy: Omit<HelperSearch, "country">;
   /** Job titles for the morning JobSpy run, in named lists with their own places (lib/jobspy-lists.ts). */
   jobspyLists: JobspyList[];
+  /** Sites the morning run leaves out, though the search form has them ticked (e.g. LinkedIn while it's blocking). */
+  jobspySkip: JobspySite[];
   /** What the morning run does with its jobs before you're up (lib/morning-prep.ts). */
   morningPrep: MorningPrepSettings;
 }
@@ -133,6 +135,7 @@ export const DEFAULT_SETTINGS: Settings = {
   tailor: { style: "uk-cv", tone: "professional", length: "two-pages", extraInstructions: "", projects: true },
   jobspy: DEFAULT_JOBSPY_SEARCH,
   jobspyLists: [],
+  jobspySkip: [],
   morningPrep: DEFAULT_MORNING_PREP,
 };
 
