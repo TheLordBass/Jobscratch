@@ -50,6 +50,7 @@ jobspy-results*.json
 scripts/jobspy/.venv/
 # LinkedIn job pages read by the helper, remembered for two weeks (scripts/jobspy/search.py)
 scripts/jobspy/linkedin-pages.json.gz*
+scripts/jobspy/reed-descriptions.json.gz*
 # The morning run's log (scripts/jobspy/scheduled.py)
 scripts/jobspy/scheduled.log
 __pycache__/

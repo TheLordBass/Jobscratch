@@ -346,7 +346,15 @@ def run(config, scrape_jobs, keep_awake=lambda on: None, upload_call=call, prepa
     where = f" in {', '.join(place for place in locations if place)}" if any(locations) else ""
     batch = saved.get("batch") or {}
     part = f", part {batch['index'] + 1} of {batch['count']} of your title lists" if batch.get("count", 1) > 1 else ""
-    search.log(f"Searching {', '.join(options.sites)} for {len(terms)} job titles{where} ({len(searches)} searches{part})…")
+    # Reed and Google Jobs through JobScratch's own APIs (with the keys set on the server).
+    options.api_search = lambda site, term, place: upload_call(
+        config, "/api/helper/sources", {"site": site, "term": term, "location": place}
+    ).get("jobs", [])
+    options.api_describe = lambda site, job_id: upload_call(config, "/api/helper/sources", {"site": site, "describe": job_id}).get(
+        "description", ""
+    )
+    names = options.sites + [search.API_SITES[site] for site in options.api_sites]
+    search.log(f"Searching {', '.join(names)} for {len(terms)} job titles{where} ({len(searches)} searches{part})…")
     # Searching, sending and preparing all pause while the internet's down, and carry on once it's back.
     online = online or (lambda: is_online(config["url"]))
     uploader = Uploader(config, started_at, saved.get("batch"), upload_call, online=online)

@@ -29,6 +29,9 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 
 SITES = ["indeed", "linkedin", "glassdoor", "google", "zip_recruiter"]
+# Official job APIs the morning run searches too, through JobScratch (its /api/helper/sources, with the
+# keys set on the server), so it isn't left with nothing when a site blocks JobSpy.
+API_SITES = {"reed": "Reed", "google_jobs": "Google Jobs"}
 
 # The columns JobScratch reads; the rest of JobSpy's output is left out.
 FIELDS = [
@@ -229,6 +232,13 @@ PAGE_BLOCKS = 2
 # The fields of a JobScratch record that a job's page fills in.
 PAGE_FIELDS = ["description", "job_type", "min_amount", "max_amount", "currency", "interval", "company_logo"]
 LINKEDIN_JOB = re.compile(r"linkedin\.com/jobs/view/(\d+)")
+# Reed's search gives only the start of each description; the rest is a second request (through
+# JobScratch) per job, made once per job and remembered the same way.
+REED_PAGES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "reed-descriptions.json.gz")
+REED_JOB = re.compile(r"reed\.co\.uk/jobs/[^/?#]+/(\d+)")
+REED_GAP = (0.5, 1.5)
+# Shorter than this, a description is only the start of one (JobScratch matches only full ones).
+FULL_DESCRIPTION = 600
 
 
 class PageWatch(logging.Handler):
@@ -285,16 +295,21 @@ def read_linkedin_page():
     return read
 
 
-class LinkedInPages:
+class JobPages:
     """
-    Fills in LinkedIn jobs' descriptions: from what their pages said before, or by reading the pages
-    of jobs not seen before, one at a time. What was read is kept in `path` (None: not kept).
+    Fills in one site's jobs' descriptions (LinkedIn's by default): from what their pages said before,
+    or by reading the pages of jobs not seen before, one at a time. What was read is kept in `path`
+    (None: not kept). `job_id` finds a job's id in its link; a record whose description is at least
+    `full` characters long is left as it is.
     """
 
-    def __init__(self, path=PAGES_FILE, read=None, gap=PAGE_GAP, now=None):
+    def __init__(self, path=PAGES_FILE, read=None, gap=PAGE_GAP, now=None, site="linkedin", job_id=LINKEDIN_JOB, full=1):
         self.path = path
         self.read = read
         self.gap = gap
+        self.site = site
+        self.job_id = job_id
+        self.full = full
         self.now = now or (lambda: datetime.now(timezone.utc))
         self.blocks = 0
         self.changed = False
@@ -335,19 +350,19 @@ class LinkedInPages:
         read = remembered = left = 0
         first = True
         for record in records:
-            match = LINKEDIN_JOB.search(record.get("job_url") or "")
-            if record.get("site") != "linkedin" or record.get("description") or not match:
+            match = self.job_id.search(record.get("job_url") or "")
+            if record.get("site") != self.site or len(record.get("description") or "") >= self.full or not match:
                 continue
             job_id = match.group(1)
             page = self.known.get(job_id)
             if page is not None:
                 remembered += 1
             elif self.blocks < PAGE_BLOCKS:
-                if not first and not wait(random.uniform(*self.gap), "the next LinkedIn job page"):
+                if not first and not wait(random.uniform(*self.gap), "the next job page"):
                     self.blocks = PAGE_BLOCKS  # Stopped: no more pages this run.
                 else:
                     first = False
-                    if self.read is None:
+                    if self.read is None and self.site == "linkedin":
                         self.read = read_linkedin_page()
                     fields = self.read(job_id)
                     if fields is None:
@@ -408,10 +423,32 @@ def run_searches(scrape_jobs, args, on_progress=None, should_stop=None, on_found
     is_slow = lambda step: paced and step[2] == ["linkedin"]  # noqa: E731
     status = on_status or (lambda **fields: None)
     pages = (
-        LinkedInPages(getattr(args, "linkedin_pages_file", PAGES_FILE), getattr(args, "linkedin_page_reader", None))
+        JobPages(getattr(args, "linkedin_pages_file", PAGES_FILE), getattr(args, "linkedin_page_reader", None))
         if getattr(args, "linkedin_descriptions", False) and "linkedin" in args.sites
         else None
     )
+    # Official APIs, through JobScratch: api_search(site, term, location) gives a search's records,
+    # api_describe(site, job id) a Reed job's full description.
+    api_search = getattr(args, "api_search", None)
+    api_sites = [site for site in getattr(args, "api_sites", None) or [] if site in API_SITES] if api_search else []
+    api_describe = getattr(args, "api_describe", None)
+    reed_pages = None
+    if "reed" in api_sites and api_describe:
+
+        def read_reed(job_id):
+            try:
+                description = api_describe("reed", job_id)
+            except Exception as error:
+                log(f"    Couldn't get a Reed description: {error}")
+                return None
+            return {"description": description} if description else {}
+
+        reed_pages = JobPages(
+            getattr(args, "reed_pages_file", REED_PAGES_FILE), read_reed, gap=REED_GAP, site="reed", job_id=REED_JOB, full=FULL_DESCRIPTION
+        )
+    # The APIs go after JobSpy's other sites and before LinkedIn's slow, spaced-out searches.
+    linkedin_at = next((i for i, step in enumerate(steps) if is_slow(step)), len(steps))
+    steps[linkedin_at:linkedin_at] = [(term, place, api_sites) for term, place in searches] if api_sites else []
     stopped = lambda: bool(should_stop and should_stop())  # noqa: E731
     took = {"fast": [], "slow": []}
 
@@ -452,6 +489,7 @@ def run_searches(scrape_jobs, args, on_progress=None, should_stop=None, on_found
         term, location, sites = step
         slow = is_slow(step)
         searched = f"“{term}”" + (f" in {location}" if location else "")
+        api = bool(sites) and sites[0] in API_SITES
         label = f"LinkedIn: {searched}" if slow else searched
         if slow and blocks_in_a_row >= LINKEDIN_MAX_BLOCKS:
             failed.append(label)
@@ -466,10 +504,17 @@ def run_searches(scrape_jobs, args, on_progress=None, should_stop=None, on_found
         status(endsAround=ends_around(index))
         if on_progress:
             on_progress(index, len(steps), label, len(by_url))
-        log(f"[{index + 1}/{len(steps)}] Searching {', '.join(sites)} for {searched}…")
+        names = ", ".join(API_SITES[site] for site in sites) if api else ", ".join(sites)
+        log(f"[{index + 1}/{len(steps)}] Searching {names} for {searched}…")
 
         records, attempt, redone = [], 0, 0
-        while True:
+        for site in sites if api else []:
+            try:
+                records += api_search(site, term, location)
+            except Exception as error:  # One that fails shouldn't lose the others.
+                log(f"    {API_SITES[site]} failed: {error}")
+                failed.append(f"{API_SITES[site]}: {searched}")
+        while not api:
             attempt += 1
             started = time.monotonic()
             try:
@@ -508,6 +553,11 @@ def run_searches(scrape_jobs, args, on_progress=None, should_stop=None, on_found
             if not wait(minutes * 60, "LinkedIn to stop blocking"):
                 break
 
+        if reed_pages and any(record.get("site") == "reed" for record in records) and not stopped():
+            read, remembered, left = reed_pages.describe(records, wait)
+            if read or remembered or left:
+                note = f", {left} left without for the next run" if left else ""
+                log(f"    Reed descriptions: {read} read, {remembered} from earlier runs{note}")
         if pages and any(record.get("site") == "linkedin" for record in records) and not stopped():
             had_blocks = pages.blocks
             read, remembered, left = pages.describe(records, wait)

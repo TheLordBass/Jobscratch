@@ -13,7 +13,8 @@ import {
   uniqueListName,
   type JobspyList,
 } from "@/lib/jobspy-lists";
-import { JOBSPY_SITES, MIN_LINKEDIN_PACE, type JobspySite } from "@/lib/jobspy-helper";
+import { useSources } from "@/components/useSources";
+import { JOBSPY_SITES, MIN_LINKEDIN_PACE, MORNING_APIS, type JobspySite, type MorningApi } from "@/lib/jobspy-helper";
 import { newId, useHydrated, useSettings } from "@/lib/store";
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
@@ -37,6 +38,16 @@ export function TitleLists() {
   const fromForm = settings.jobspy.search;
   const skip = settings.jobspySkip ?? [];
   const morningSites = settings.jobspy.sites.filter((site) => !skip.includes(site));
+  const apis = settings.morningApis ?? [];
+  const sources = useSources();
+  // Whether each API's key is set on the server (undefined until the sources have loaded).
+  const configured = (api: (typeof MORNING_APIS)[number]) => sources?.sources.find((source) => source.id === api.source)?.configured;
+  const toggleApi = (api: MorningApi) =>
+    setSettings((previous) => {
+      const on = previous.morningApis ?? [];
+      return { ...previous, morningApis: on.includes(api) ? on.filter((a) => a !== api) : [...on, api] };
+    });
+  const searchesAnything = morningSites.length > 0 || MORNING_APIS.some((api) => apis.includes(api.id) && configured(api) !== false);
   const toggleSkip = (site: JobspySite) =>
     setSettings((previous) => {
       const skipped = previous.jobspySkip ?? [];
@@ -74,24 +85,34 @@ export function TitleLists() {
           the sites and other options from the search form below. Without lists, it repeats your last search instead.
         </p>
 
-        {settings.jobspy.sites.length > 0 && (
-          <fieldset className="space-y-1.5">
-            <legend className="label">Sites the morning run searches</legend>
-            <div className="flex flex-wrap gap-x-4 gap-y-1.5">
-              {JOBSPY_SITES.filter((site) => settings.jobspy.sites.includes(site.id)).map((site) => (
-                <label key={site.id} className="flex items-center gap-1.5 text-sm">
-                  <input type="checkbox" checked={!skip.includes(site.id)} onChange={() => toggleSkip(site.id)} />
-                  {site.label}
-                </label>
-              ))}
-            </div>
-            <p className="muted text-xs">
-              {morningSites.length === 0
-                ? "Every site is left out, so the morning run won’t search. Tick one to start it again."
-                : "Untick a site to leave it out of the morning run for now (say, while it’s blocking searches). Searches from the form below still use it."}
-            </p>
-          </fieldset>
-        )}
+        <fieldset className="space-y-1.5">
+          <legend className="label">Sites the morning run searches</legend>
+          <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+            {JOBSPY_SITES.filter((site) => settings.jobspy.sites.includes(site.id)).map((site) => (
+              <label key={site.id} className="flex items-center gap-1.5 text-sm">
+                <input type="checkbox" checked={!skip.includes(site.id)} onChange={() => toggleSkip(site.id)} />
+                {site.label}
+              </label>
+            ))}
+            {MORNING_APIS.map((api) => (
+              <label key={api.id} className="flex items-center gap-1.5 text-sm">
+                <input
+                  type="checkbox"
+                  checked={apis.includes(api.id)}
+                  disabled={configured(api) === false && !apis.includes(api.id)}
+                  onChange={() => toggleApi(api.id)}
+                />
+                {api.label}
+                {configured(api) === false && <span className="muted text-xs">(no API key on the server)</span>}
+              </label>
+            ))}
+          </div>
+          <p className="muted text-xs">
+            {!searchesAnything
+              ? "Every site is left out, so the morning run won’t search. Tick one to start it again."
+              : "Untick a site to leave it out of the morning run for now (say, while it’s blocking searches); searches from the form below still use it. Reed and Google Jobs are official APIs the app searches, not scraped, so they can’t block the run. Google Jobs includes many LinkedIn listings, and uses one SerpApi search per title each morning."}
+          </p>
+        </fieldset>
 
         {lists.map((list) => (
           <ListEditor

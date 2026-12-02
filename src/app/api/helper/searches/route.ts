@@ -1,8 +1,9 @@
 import { COUNTRIES } from "@/lib/format";
 import { openForHelper } from "@/lib/helper-request";
-import { DEFAULT_JOBSPY_SEARCH, type HelperSearch, type JobspySite } from "@/lib/jobspy-helper";
+import { DEFAULT_JOBSPY_SEARCH, MORNING_APIS, type HelperSearch, type JobspySite, type MorningApi } from "@/lib/jobspy-helper";
 import { morningHours, morningIndex, planMornings, type JobspyList, type ListSearch } from "@/lib/jobspy-lists";
 import { readValue } from "@/lib/server-data";
+import { SOURCE_BY_ID, missingEnvKeys } from "@/lib/sources";
 
 /** The parts of the app's settings (lib/store.ts) a run needs. */
 interface SavedSettings {
@@ -11,10 +12,17 @@ interface SavedSettings {
   jobspyLists?: JobspyList[];
   /** Sites the morning run leaves out. */
   jobspySkip?: JobspySite[];
+  /** Official APIs the morning run searches too. */
+  morningApis?: MorningApi[];
 }
 
 /** What a morning run searches: the helper's options, plus the title lists' searches when there are any. */
-type MorningSearch = HelperSearch & { searches?: ListSearch[]; batch?: { index: number; count: number } };
+type MorningSearch = HelperSearch & {
+  searches?: ListSearch[];
+  batch?: { index: number; count: number };
+  /** Official APIs to search too, through /api/helper/sources: those chosen whose keys are set. */
+  apiSites: MorningApi[];
+};
 
 /**
  * GET /api/helper/searches, for the scheduled JobSpy run on the user's computer: today's searches,
@@ -29,7 +37,10 @@ export async function GET(request: Request) {
   const fromForm = { ...DEFAULT_JOBSPY_SEARCH, ...settings?.jobspy };
   const skip = settings?.jobspySkip ?? [];
   const saved = { ...fromForm, sites: fromForm.sites.filter((site) => !skip.includes(site)) };
-  if (!saved.sites.length) {
+  const apiSites = MORNING_APIS.filter(
+    (api) => settings?.morningApis?.includes(api.id) && !missingEnvKeys(SOURCE_BY_ID.get(api.source)!, process.env).length,
+  ).map((api) => api.id);
+  if (!saved.sites.length && !apiSites.length) {
     return Response.json(
       { error: "Every site is left out of the morning run. Put one back in Find jobs > Add a job > Title lists." },
       { status: 404 },
@@ -46,6 +57,7 @@ export async function GET(request: Request) {
       hours: morningHours(mornings.length, saved.hours),
       searches: mornings[index],
       batch: { index, count: mornings.length },
+      apiSites,
     };
     return Response.json(search);
   }
@@ -56,6 +68,6 @@ export async function GET(request: Request) {
       { status: 404 },
     );
   }
-  const search: MorningSearch = { ...saved, country, hours: morningHours(1, saved.hours) };
+  const search: MorningSearch = { ...saved, country, hours: morningHours(1, saved.hours), apiSites };
   return Response.json(search);
 }
