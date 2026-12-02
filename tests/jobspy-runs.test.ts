@@ -178,6 +178,21 @@ describe("a morning run", () => {
     expect((await response.json()).error).toMatch(/search once from the app/i);
   });
 
+  it("leaves out the sites the morning run skips, and says so when that's every one", async () => {
+    const backend = fileBackend(process.env.JOBSCRATCH_DATA_FILE!);
+    const settings = (skip: string[]) => ({
+      key: "settings" as const,
+      value: { jobspy: { search: ["analyst"], sites: ["indeed", "linkedin", "glassdoor"] }, jobspySkip: skip },
+    });
+    await applyOps(backend, [settings(["linkedin"])]);
+    expect((await (await getSearches(helperRequest("/api/helper/searches"))).json()).sites).toEqual(["indeed", "glassdoor"]);
+
+    await applyOps(backend, [settings(["indeed", "linkedin", "glassdoor"])]);
+    const response = await getSearches(helperRequest("/api/helper/searches"));
+    expect(response.status).toBe(404);
+    expect((await response.json()).error).toMatch(/every site is left out/i);
+  });
+
   it("searches today's part of the title lists, and keeps which lists found each job", async () => {
     const backend = fileBackend(process.env.JOBSCRATCH_DATA_FILE!);
     const titles = (prefix: string, n: number) => Array.from({ length: n }, (_, i) => `${prefix} ${i + 1}`);

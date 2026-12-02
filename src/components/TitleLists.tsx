@@ -13,7 +13,7 @@ import {
   uniqueListName,
   type JobspyList,
 } from "@/lib/jobspy-lists";
-import { MIN_LINKEDIN_PACE } from "@/lib/jobspy-helper";
+import { JOBSPY_SITES, MIN_LINKEDIN_PACE, type JobspySite } from "@/lib/jobspy-helper";
 import { newId, useHydrated, useSettings } from "@/lib/store";
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
@@ -35,9 +35,16 @@ export function TitleLists() {
   const searches = sizes.reduce((sum, size) => sum + size, 0);
   const on = lists.filter((list) => list.enabled && list.titles.length).length;
   const fromForm = settings.jobspy.search;
+  const skip = settings.jobspySkip ?? [];
+  const morningSites = settings.jobspy.sites.filter((site) => !skip.includes(site));
+  const toggleSkip = (site: JobspySite) =>
+    setSettings((previous) => {
+      const skipped = previous.jobspySkip ?? [];
+      return { ...previous, jobspySkip: skipped.includes(site) ? skipped.filter((s) => s !== site) : [...skipped, site] };
+    });
   // LinkedIn is searched one search at a time, at least MIN_LINKEDIN_PACE minutes apart, so it sets how long a morning takes.
   const longest = Math.max(0, ...sizes);
-  const linkedInHours = settings.jobspy.sites.includes("linkedin")
+  const linkedInHours = morningSites.includes("linkedin")
     ? (longest * Math.max(MIN_LINKEDIN_PACE, settings.jobspy.linkedinPace)) / 60
     : 0;
 
@@ -66,6 +73,25 @@ export function TitleLists() {
           Group the job titles you’re after, each with its own places. The morning run searches every list that’s on, with
           the sites and other options from the search form below. Without lists, it repeats your last search instead.
         </p>
+
+        {settings.jobspy.sites.length > 0 && (
+          <fieldset className="space-y-1.5">
+            <legend className="label">Sites the morning run searches</legend>
+            <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+              {JOBSPY_SITES.filter((site) => settings.jobspy.sites.includes(site.id)).map((site) => (
+                <label key={site.id} className="flex items-center gap-1.5 text-sm">
+                  <input type="checkbox" checked={!skip.includes(site.id)} onChange={() => toggleSkip(site.id)} />
+                  {site.label}
+                </label>
+              ))}
+            </div>
+            <p className="muted text-xs">
+              {morningSites.length === 0
+                ? "Every site is left out, so the morning run won’t search. Tick one to start it again."
+                : "Untick a site to leave it out of the morning run for now (say, while it’s blocking searches). Searches from the form below still use it."}
+            </p>
+          </fieldset>
+        )}
 
         {lists.map((list) => (
           <ListEditor
