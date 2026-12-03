@@ -106,8 +106,14 @@ def search_options(body):
     """The app's request as search.py's options, checked."""
     if not isinstance(body, dict):
         raise BadRequest("Send the search as a JSON object")
-    sites = body.get("sites") or ["indeed", "linkedin"]
-    if not isinstance(sites, list) or not sites or any(site not in search.SITES for site in sites):
+    # Official APIs searched through the app (the morning run only: see scheduled.py).
+    api_sites = body.get("apiSites") or []
+    if not isinstance(api_sites, list) or any(site not in search.API_SITES for site in api_sites):
+        raise BadRequest("apiSites must be some of: " + ", ".join(search.API_SITES))
+    sites = body.get("sites")
+    if not sites and not api_sites:
+        sites = ["indeed", "linkedin"]
+    if not isinstance(sites, list) or any(site not in search.SITES for site in sites):
         raise BadRequest("sites must be some of: " + ", ".join(search.SITES))
     country = body.get("country") or "uk"
     if not isinstance(country, str) or len(country) > 40:
@@ -128,6 +134,7 @@ def search_options(body):
         location=places or text_list(body.get("location"), "locations", MAX_LOCATIONS, allow_empty=True) or [""],
         pairs=pairs,
         sites=list(dict.fromkeys(sites)),
+        api_sites=list(dict.fromkeys(api_sites)),
         distance=whole_number(body.get("distance"), "distance", 1, 200, 50),
         results=whole_number(body.get("results"), "results", 1, 100, 25),
         hours=whole_number(body.get("hours"), "hours", 1, 24 * 60, None),

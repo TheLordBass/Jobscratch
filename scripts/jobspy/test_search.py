@@ -247,7 +247,7 @@ class LinkedInDescriptions(unittest.TestCase):
         self.run_with(["1"])
         self.reads.clear()
         later = datetime.now(timezone.utc) + timedelta(days=search.PAGES_KEEP_DAYS + 1)
-        pages = search.LinkedInPages(self.file, self.read, gap=(0, 0), now=lambda: later)
+        pages = search.JobPages(self.file, self.read, gap=(0, 0), now=lambda: later)
         self.assertEqual(pages.known, {})
 
     def test_after_linkedin_turns_pages_away_the_rest_go_without_and_are_read_next_time(self):
@@ -264,6 +264,75 @@ class LinkedInDescriptions(unittest.TestCase):
         jobs, _ = self.run_with(["1"], linkedin_descriptions=False)
         self.assertEqual(self.reads, [])
         self.assertIsNone(jobs[0].get("description"))
+
+
+class OfficialApis(unittest.TestCase):
+    """Reed and Google Jobs, searched through JobScratch alongside JobSpy's sites."""
+
+    def setUp(self):
+        search.log = lambda message: None
+        self.folder = tempfile.TemporaryDirectory()
+        self.addCleanup(self.folder.cleanup)
+        self.searched = []
+        self.described = []
+
+    def api_search(self, site, term, location):
+        self.searched.append((site, term))
+        if site == "google_jobs":
+            raise RuntimeError("Google Jobs didn't answer")
+        return [
+            {"site": "reed", "job_url": f"https://www.reed.co.uk/jobs/{term.lower()}/{n}", "title": term, "description": "The start…"}
+            for n in (101, 102)
+        ]
+
+    def api_describe(self, site, job_id):
+        self.described.append(job_id)
+        return f"Everything about job {job_id}. " + "x" * 700
+
+    def run_with(self, **overrides):
+        jobspy = FakeJobSpy()
+        settings = dict(
+            search=["Analyst"],
+            sites=["indeed", "linkedin"],
+            linkedin_pace=0.0001,
+            api_sites=["reed", "google_jobs"],
+            api_search=self.api_search,
+            api_describe=self.api_describe,
+            reed_pages_file=os.path.join(self.folder.name, "reed.json.gz"),
+        )
+        original = search.REED_GAP
+        search.REED_GAP = (0, 0)
+        try:
+            document, failed = search.run_searches(jobspy, options(**{**settings, **overrides}))
+        finally:
+            search.REED_GAP = original
+        return document["jobs"], failed, jobspy.calls
+
+    def test_apis_are_searched_after_the_other_sites_and_before_linkedin(self):
+        jobs, failed, calls = self.run_with()
+        self.assertEqual(calls, [(("indeed",), "Analyst"), (("linkedin",), "Analyst")])
+        self.assertEqual(self.searched, [("reed", "Analyst"), ("google_jobs", "Analyst")])
+        self.assertEqual(failed, ["Google Jobs: “Analyst” in Manchester"])
+        reed = [job for job in jobs if job["site"] == "reed"]
+        self.assertEqual(len(reed), 2)
+        self.assertTrue(all(job["description"].startswith("Everything about job") for job in reed))
+
+    def test_reed_descriptions_are_fetched_once_and_remembered(self):
+        self.run_with()
+        self.assertEqual(self.described, ["101", "102"])
+        self.described.clear()
+        jobs, _, _ = self.run_with()
+        self.assertEqual(self.described, [])
+        self.assertTrue(all(job["description"].startswith("Everything") for job in jobs if job["site"] == "reed"))
+
+    def test_only_the_apis_when_every_jobspy_site_is_left_out(self):
+        jobs, _, calls = self.run_with(sites=[], api_sites=["reed"])
+        self.assertEqual(calls, [])
+        self.assertEqual(len(jobs), 2)
+
+    def test_without_the_app_to_ask_the_apis_are_left_out(self):
+        _, _, _ = self.run_with(api_search=None)
+        self.assertEqual(self.searched, [])
 
 
 if __name__ == "__main__":

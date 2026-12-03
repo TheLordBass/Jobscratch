@@ -21,7 +21,15 @@ const SITE_NAMES: Record<string, string> = {
   naukri: "Naukri",
   bdjobs: "BDJobs",
   hellowork: "HelloWork",
+  // Not JobSpy: the official APIs the morning run also searches, through the app (lib/morning-apis.ts).
+  reed: "Reed",
+  google_jobs: "Google Jobs",
 };
+
+/** Records from official APIs rather than JobSpy: not labelled "(JobSpy)". */
+const API_SITES = new Set(["reed", "google_jobs"]);
+
+const PERIOD_INTERVALS: Record<SalaryPeriod, string> = { year: "yearly", month: "monthly", week: "weekly", day: "daily", hour: "hourly" };
 
 const PERIODS: Record<string, SalaryPeriod> = {
   yearly: "year",
@@ -43,6 +51,8 @@ const JOB_TYPES: Record<string, string> = {
 const text = z.unknown().transform((value) => (typeof value === "string" ? value : value == null ? "" : String(value)));
 const amount = z.unknown().transform((value) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined));
 
+const isHttp = (value: string) => /^https?:\/\//i.test(value);
+
 const RecordSchema = z.object({
   site: text,
   job_url: text,
@@ -59,6 +69,17 @@ const RecordSchema = z.object({
   interval: text,
   description: text,
   company_logo: text,
+  // Only in records from official APIs (jobToRecord): where the listing came from, e.g. "Google Jobs · via
+  // LinkedIn", its apply links, and pay as written when it isn't a range.
+  source_name: text,
+  salary_text: text,
+  apply_options: z.unknown().transform((value) =>
+    (Array.isArray(value) ? value : [])
+      .filter((option): option is { label: string; url: string } => typeof option?.label === "string" && typeof option?.url === "string")
+      .filter((option) => isHttp(option.url))
+      .slice(0, 10)
+      .map((option) => ({ label: option.label.slice(0, 100), url: option.url })),
+  ),
 });
 
 /** One search term or location, or (from multi-searches) a list of them. */
@@ -91,19 +112,19 @@ export interface JobspyImport {
   seenBefore?: Record<string, string>;
 }
 
-const isHttp = (value: string) => /^https?:\/\//i.test(value);
-
 function toJob(row: z.infer<typeof RecordSchema>): Job | undefined {
   const url = isHttp(row.job_url) ? row.job_url : isHttp(row.job_url_direct) ? row.job_url_direct : "";
   if (!row.title.trim() || !url) return undefined;
-  const sourceName = SITE_NAMES[row.site] ?? (row.site || "JobSpy");
+  const siteName = SITE_NAMES[row.site] ?? (row.site || "JobSpy");
+  const api = API_SITES.has(row.site);
+  const sourceName = (api && row.source_name.trim().slice(0, 100)) || siteName;
   const job = payloadToJob({
     title: row.title.slice(0, 300),
     company: row.company.slice(0, 200),
     location: row.location.slice(0, 200),
     description: truncate(htmlToText(row.description), 20_000),
     url,
-    sourceName: `${sourceName} (JobSpy)`,
+    sourceName: api ? sourceName : `${sourceName} (JobSpy)`,
     // pandas writes the posting day as a timestamp with no time zone, which would be read as local time.
     postedAt: /^\d{4}-\d{2}-\d{2}/.test(row.date_posted) ? row.date_posted.slice(0, 10) : row.date_posted || undefined,
     employmentType:
@@ -115,7 +136,7 @@ function toJob(row: z.infer<typeof RecordSchema>): Job | undefined {
     remote: row.is_remote,
   });
   // "Apply on Indeed", while "via Indeed (JobSpy)" still shows where the listing came from.
-  job.applyOptions = [{ label: sourceName, url }];
+  job.applyOptions = row.apply_options.length ? row.apply_options : [{ label: siteName, url }];
   if (row.min_amount || row.max_amount) {
     job.salary = {
       min: row.min_amount,
@@ -123,12 +144,42 @@ function toJob(row: z.infer<typeof RecordSchema>): Job | undefined {
       currency: /^[A-Z]{3}$/.test(row.currency) ? row.currency : undefined,
       period: PERIODS[row.interval],
     };
+  } else if (row.salary_text.trim()) {
+    job.salary = { text: row.salary_text.trim().slice(0, 100) };
   }
   if (isHttp(row.job_url_direct) && row.job_url_direct !== url) {
     job.applyOptions.push({ label: "Company site", url: row.job_url_direct });
   }
   if (isHttp(row.company_logo)) job.companyLogo = row.company_logo;
   return job;
+}
+
+/**
+ * A job from one of the app's own sources as a results-file record, so the morning run can send it with
+ * JobSpy's (`site` is "reed" or "google_jobs").
+ */
+export function jobToRecord(job: Job, site: string): Record<string, unknown> {
+  const salary = job.salary;
+  return {
+    site,
+    job_url: job.url,
+    job_url_direct: null,
+    title: job.title,
+    company: job.company,
+    location: job.location,
+    date_posted: job.postedAt ?? null,
+    job_type: null,
+    is_remote: job.remote,
+    min_amount: salary?.min ?? null,
+    max_amount: salary?.max ?? null,
+    currency: salary?.currency ?? null,
+    interval: salary?.period ? PERIOD_INTERVALS[salary.period] : null,
+    salary_text: salary?.text ?? null,
+    description: job.description,
+    company_logo: job.companyLogo ?? null,
+    source_name: job.sourceName,
+    apply_options: job.applyOptions,
+  };
 }
 
 /** Parse a JobSpy results file. Throws an Error worded for the user. */

@@ -15,6 +15,17 @@ export const JOBSPY_SITES = [
 
 export type JobspySite = (typeof JOBSPY_SITES)[number]["id"];
 
+/**
+ * Official job APIs the morning run can search as well, through the app (with the keys set on the
+ * server), so it isn't left with nothing when a site blocks JobSpy. `source` is the app's own source.
+ */
+export const MORNING_APIS = [
+  { id: "reed", label: "Reed", source: "reed" },
+  { id: "google_jobs", label: "Google Jobs", source: "google-jobs" },
+] as const;
+
+export type MorningApi = (typeof MORNING_APIS)[number]["id"];
+
 export interface HelperStatus {
   app: "jobscratch-jobspy-helper";
   version: number;

@@ -3,7 +3,7 @@
 import { useCallback, useMemo, useSyncExternalStore } from "react";
 import type { ApplicationAnswer, ApplicationDetails, ExtraSkill, MatchAnalysis, TailorOptions } from "@/lib/ai/prompts";
 import { dismissKeys, findSavedCopy, mergeJobs, repairSiteTitle, savedCopyIndex } from "@/lib/import";
-import { DEFAULT_JOBSPY_SEARCH, type HelperSearch, type JobspySite } from "@/lib/jobspy-helper";
+import { DEFAULT_JOBSPY_SEARCH, type HelperSearch, type JobspySite, type MorningApi } from "@/lib/jobspy-helper";
 import type { JobspyList } from "@/lib/jobspy-lists";
 import type { CvVersion } from "@/lib/cvs";
 import { DEFAULT_MORNING_PREP, type MorningPrepSettings } from "@/lib/morning-prep";
@@ -92,6 +92,8 @@ export interface Settings {
   jobspyLists: JobspyList[];
   /** Sites the morning run leaves out, though the search form has them ticked (e.g. LinkedIn while it's blocking). */
   jobspySkip: JobspySite[];
+  /** Official APIs the morning run searches too, through the app (lib/jobspy-helper.ts MORNING_APIS). */
+  morningApis: MorningApi[];
   /** What the morning run does with its jobs before you're up (lib/morning-prep.ts). */
   morningPrep: MorningPrepSettings;
 }
@@ -136,6 +138,7 @@ export const DEFAULT_SETTINGS: Settings = {
   jobspy: DEFAULT_JOBSPY_SEARCH,
   jobspyLists: [],
   jobspySkip: [],
+  morningApis: [],
   morningPrep: DEFAULT_MORNING_PREP,
 };
 

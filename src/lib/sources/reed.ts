@@ -17,6 +17,17 @@ interface ReedResponse {
   }>;
 }
 
+/** A Reed job's full description (the search gives only the start of it), from its id. */
+export async function reedDescription(env: Record<string, string | undefined>, jobId: string, signal: AbortSignal): Promise<string> {
+  const auth = `Basic ${Buffer.from(`${env.REED_API_KEY}:`).toString("base64")}`;
+  const data = await fetchJson<{ jobDescription?: string }>(`https://www.reed.co.uk/api/1.0/jobs/${encodeURIComponent(jobId)}`, {
+    signal,
+    headers: { Authorization: auth },
+    ttlMs: 6 * 60 * 60_000,
+  });
+  return data.jobDescription ?? "";
+}
+
 export const reed: JobSource = {
   id: "reed",
   name: "Reed",
