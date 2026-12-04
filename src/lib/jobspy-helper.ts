@@ -24,6 +24,9 @@ export const MORNING_APIS = [
   { id: "google_jobs", label: "Google Jobs", source: "google-jobs" },
 ] as const;
 
+/** Google Jobs gives 10 jobs a page, and each page is a SerpApi search: the most the morning run reads for one title. */
+export const MAX_GOOGLE_JOBS_PAGES = 5;
+
 export type MorningApi = (typeof MORNING_APIS)[number]["id"];
 
 export interface HelperStatus {
