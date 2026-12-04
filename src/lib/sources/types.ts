@@ -11,6 +11,8 @@ export interface SearchContext {
   companyBoards: CompanyBoards;
   env: Record<string, string | undefined>;
   signal: AbortSignal;
+  /** Result pages to read for each keyword, for sources that charge by the page (Google Jobs). Default 1. */
+  pages?: number;
 }
 
 export type Availability = { ok: true } | { ok: false; reason: string };

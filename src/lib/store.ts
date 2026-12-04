@@ -94,6 +94,8 @@ export interface Settings {
   jobspySkip: JobspySite[];
   /** Official APIs the morning run searches too, through the app (lib/jobspy-helper.ts MORNING_APIS). */
   morningApis: MorningApi[];
+  /** Google Jobs result pages the morning run reads for each title: 10 jobs, and one SerpApi search, a page. */
+  googleJobsPages: number;
   /** What the morning run does with its jobs before you're up (lib/morning-prep.ts). */
   morningPrep: MorningPrepSettings;
 }
@@ -139,6 +141,7 @@ export const DEFAULT_SETTINGS: Settings = {
   jobspyLists: [],
   jobspySkip: [],
   morningApis: [],
+  googleJobsPages: 1,
   morningPrep: DEFAULT_MORNING_PREP,
 };
 

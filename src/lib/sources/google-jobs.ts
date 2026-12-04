@@ -1,9 +1,11 @@
+import { MAX_GOOGLE_JOBS_PAGES } from "@/lib/jobspy-helper";
 import { decodeEntities, parseRelativeDate, tidyText } from "@/lib/text";
 import { fetchJson, withQuery } from "./http";
 import { applyOptions, perKeyword, type JobSource } from "./types";
 
 interface SerpApiResponse {
   error?: string;
+  serpapi_pagination?: { next_page_token?: string };
   jobs_results?: Array<{
     job_id?: string;
     title: string;
@@ -44,21 +46,40 @@ export const googleJobs: JobSource = {
   keywordSearch: true,
   locationSearch: true,
   async search(ctx) {
+    const pages = Math.min(Math.max(Math.floor(ctx.pages ?? 1), 1), MAX_GOOGLE_JOBS_PAGES);
     return perKeyword(ctx, async (keyword) => {
-      const data = await fetchJson<SerpApiResponse>(
-        withQuery("https://serpapi.com/search.json", {
-          engine: "google_jobs",
-          q: ctx.location ? `${keyword} ${ctx.location}` : keyword,
-          gl: ctx.country,
-          hl: "en",
-          ltype: ctx.remoteOnly ? 1 : undefined,
-          api_key: ctx.env.SERPAPI_API_KEY,
-        }),
-        // Each SerpApi search uses a credit, so cache results for longer.
-        { signal: ctx.signal, ttlMs: 6 * 60 * 60_000 },
-      );
-      if (data.error && !/hasn't returned any results/i.test(data.error)) throw new Error(data.error);
-      return (data.jobs_results ?? []).map((job, index) => {
+      // One page after another: each but the first needs the token the one before gave.
+      const results: NonNullable<SerpApiResponse["jobs_results"]> = [];
+      let token: string | undefined;
+      for (let page = 0; page < pages; page++) {
+        let data: SerpApiResponse;
+        try {
+          data = await fetchJson<SerpApiResponse>(
+            withQuery("https://serpapi.com/search.json", {
+              engine: "google_jobs",
+              q: ctx.location ? `${keyword} ${ctx.location}` : keyword,
+              gl: ctx.country,
+              hl: "en",
+              ltype: ctx.remoteOnly ? 1 : undefined,
+              next_page_token: token,
+              api_key: ctx.env.SERPAPI_API_KEY,
+            }),
+            // Each SerpApi search uses a credit, so cache results for longer.
+            { signal: ctx.signal, ttlMs: 6 * 60 * 60_000 },
+          );
+        } catch (error) {
+          if (page === 0) throw error;
+          break; // Keep the pages already read.
+        }
+        if (data.error && !/hasn't returned any results/i.test(data.error)) {
+          if (page === 0) throw new Error(data.error);
+          break;
+        }
+        results.push(...(data.jobs_results ?? []));
+        token = data.serpapi_pagination?.next_page_token;
+        if (!token) break;
+      }
+      return results.map((job, index) => {
         const via = job.via?.replace(/^via\s+/i, "").trim();
         const options = applyOptions(
           ...(job.apply_options ?? []).map((option) => ({ label: option.title ?? "Apply", url: option.link })),

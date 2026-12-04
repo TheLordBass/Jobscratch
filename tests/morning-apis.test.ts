@@ -90,6 +90,46 @@ describe("the morning run's official APIs", () => {
     expect((await described.json()).description).toBe("<p>The whole description</p>");
   });
 
+  it("read as many Google Jobs pages as chosen, each from the one before's token", async () => {
+    process.env.SERPAPI_API_KEY = "serp-key";
+    await applyOps(fileBackend(process.env.JOBSCRATCH_DATA_FILE!), [{ key: "settings", value: { googleJobsPages: 3 } }]);
+    const fetched: URL[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = new URL(String(input));
+      fetched.push(url);
+      const page = Number(url.searchParams.get("next_page_token")?.slice(4) ?? 0);
+      return answer({
+        jobs_results: Array.from({ length: 10 }, (_, i) => ({
+          job_id: `p${page}-${i}`,
+          title: "Pages Analyst",
+          company_name: "Acme",
+          via: "LinkedIn",
+          share_link: `https://www.google.com/search?jobs=p${page}-${i}`,
+        })),
+        // A fourth page is there, but three were chosen.
+        serpapi_pagination: { next_page_token: `page${page + 1}` },
+      });
+    });
+    const found = await searchSource(helperRequest("/api/helper/sources", { site: "google_jobs", term: "Pages Analyst", location: "Leeds" }));
+    const { jobs } = await found.json();
+    expect(fetched.map((url) => url.searchParams.get("next_page_token"))).toEqual([null, "page1", "page2"]);
+    expect(jobs).toHaveLength(30);
+    expect(jobs[25]).toEqual(expect.objectContaining({ site: "google_jobs", source_name: "Google Jobs · LinkedIn" }));
+  });
+
+  it("keep the Google Jobs pages already read when a later one fails", async () => {
+    process.env.SERPAPI_API_KEY = "serp-key";
+    await applyOps(fileBackend(process.env.JOBSCRATCH_DATA_FILE!), [{ key: "settings", value: { googleJobsPages: 2 } }]);
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) =>
+      new URL(String(input)).searchParams.has("next_page_token")
+        ? new Response("busy", { status: 503 })
+        : answer({ jobs_results: [{ job_id: "only", title: "Fail Analyst", share_link: "https://www.google.com/search?jobs=only" }], serpapi_pagination: { next_page_token: "next" } }),
+    );
+    const found = await searchSource(helperRequest("/api/helper/sources", { site: "google_jobs", term: "Fail Analyst" }));
+    expect(found.status).toBe(200);
+    expect((await found.json()).jobs).toHaveLength(1);
+  });
+
   it("say which key is missing, and refuse anything else", async () => {
     const missing = await searchSource(helperRequest("/api/helper/sources", { site: "google_jobs", term: "Analyst" }));
     expect(missing.status).toBe(409);

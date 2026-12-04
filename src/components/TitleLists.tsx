@@ -14,7 +14,7 @@ import {
   type JobspyList,
 } from "@/lib/jobspy-lists";
 import { useSources } from "@/components/useSources";
-import { JOBSPY_SITES, MIN_LINKEDIN_PACE, MORNING_APIS, type JobspySite, type MorningApi } from "@/lib/jobspy-helper";
+import { JOBSPY_SITES, MAX_GOOGLE_JOBS_PAGES, MIN_LINKEDIN_PACE, MORNING_APIS, type JobspySite, type MorningApi } from "@/lib/jobspy-helper";
 import { newId, useHydrated, useSettings } from "@/lib/store";
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
@@ -104,13 +104,27 @@ export function TitleLists() {
                 />
                 {api.label}
                 {configured(api) === false && <span className="muted text-xs">(no API key on the server)</span>}
+                {api.id === "google_jobs" && apis.includes(api.id) && configured(api) !== false && (
+                  <select
+                    aria-label="Google Jobs pages for each title"
+                    className="ml-1 text-xs"
+                    value={settings.googleJobsPages ?? 1}
+                    onChange={(event) => setSettings((previous) => ({ ...previous, googleJobsPages: Number(event.target.value) }))}
+                  >
+                    {Array.from({ length: MAX_GOOGLE_JOBS_PAGES }, (_, i) => i + 1).map((pages) => (
+                      <option key={pages} value={pages}>
+                        {pages === 1 ? "1 page (10 jobs) a title" : `${pages} pages (up to ${pages * 10} jobs) a title`}
+                      </option>
+                    ))}
+                  </select>
+                )}
               </label>
             ))}
           </div>
           <p className="muted text-xs">
             {!searchesAnything
               ? "Every site is left out, so the morning run won’t search. Tick one to start it again."
-              : "Untick a site to leave it out of the morning run for now (say, while it’s blocking searches); searches from the form below still use it. Reed and Google Jobs are official APIs the app searches, not scraped, so they can’t block the run. Google Jobs includes many LinkedIn listings, and uses one SerpApi search per title each morning."}
+              : "Untick a site to leave it out of the morning run for now (say, while it’s blocking searches); searches from the form below still use it. Reed and Google Jobs are official APIs the app searches, not scraped, so they can’t block the run. Google Jobs includes many LinkedIn listings, and uses one SerpApi search per title and page each morning (fewer when a title has fewer jobs)."}
           </p>
         </fieldset>
 

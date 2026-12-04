@@ -1,13 +1,14 @@
 import { z } from "zod";
 import { COUNTRIES } from "@/lib/format";
 import { openForHelper } from "@/lib/helper-request";
-import { MORNING_APIS, type MorningApi } from "@/lib/jobspy-helper";
+import { MAX_GOOGLE_JOBS_PAGES, MORNING_APIS, type MorningApi } from "@/lib/jobspy-helper";
 import { jobToRecord } from "@/lib/jobspy";
 import { SOURCE_BY_ID, missingEnvKeys } from "@/lib/sources";
 import { reedDescription } from "@/lib/sources/reed";
 import { readValue } from "@/lib/server-data";
 
-export const maxDuration = 30;
+// Google Jobs reads its pages one after another.
+export const maxDuration = 60;
 
 const Body = z.union([
   /** One search: a job title, near a place. */
@@ -37,13 +38,14 @@ export async function POST(request: Request) {
   if (missing.length) {
     return Response.json({ error: `${api.label} isn't set up on the server: add ${missing.join(" and ")} (see the README).` }, { status: 409 });
   }
-  const signal = AbortSignal.timeout(25_000);
+  const signal = AbortSignal.timeout(50_000);
 
   try {
     if ("describe" in body) {
       return Response.json({ description: await reedDescription(process.env, body.describe, signal) });
     }
-    const settings = (await readValue(backend, "settings")) as { country?: string } | null;
+    const settings = (await readValue(backend, "settings")) as { country?: string; googleJobsPages?: unknown } | null;
+    const pages = typeof settings?.googleJobsPages === "number" ? settings.googleJobsPages : 1;
     const country = COUNTRIES.some((c) => c.code === settings?.country) ? settings!.country! : "gb";
     const ctx = {
       keywords: [body.term],
@@ -53,6 +55,7 @@ export async function POST(request: Request) {
       companyBoards: { greenhouse: [], lever: [], ashby: [], feeds: [] },
       env: process.env,
       signal,
+      pages: Math.min(Math.max(Math.floor(pages) || 1, 1), MAX_GOOGLE_JOBS_PAGES),
     };
     const available = source.available?.(ctx);
     if (available && !available.ok) return Response.json({ error: `${api.label}: ${available.reason}` }, { status: 409 });
