@@ -22,6 +22,8 @@ export type JobspySite = (typeof JOBSPY_SITES)[number]["id"];
 export const MORNING_APIS = [
   { id: "reed", label: "Reed", source: "reed" },
   { id: "google_jobs", label: "Google Jobs", source: "google-jobs" },
+  // LinkedIn's job pages that Google has indexed, found with Google's web search (the same SerpApi key).
+  { id: "linkedin_google", label: "LinkedIn via Google", source: "google-jobs" },
 ] as const;
 
 /** Google Jobs gives 10 jobs a page, and each page is a SerpApi search: the most the morning run reads for one title. */

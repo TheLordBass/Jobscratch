@@ -4,6 +4,7 @@ import { openForHelper } from "@/lib/helper-request";
 import { MAX_GOOGLE_JOBS_PAGES, MORNING_APIS, type MorningApi } from "@/lib/jobspy-helper";
 import { jobToRecord } from "@/lib/jobspy";
 import { SOURCE_BY_ID, missingEnvKeys } from "@/lib/sources";
+import { searchLinkedInViaGoogle } from "@/lib/sources/linkedin-google";
 import { reedDescription } from "@/lib/sources/reed";
 import { readValue } from "@/lib/server-data";
 
@@ -59,7 +60,7 @@ export async function POST(request: Request) {
     };
     const available = source.available?.(ctx);
     if (available && !available.ok) return Response.json({ error: `${api.label}: ${available.reason}` }, { status: 409 });
-    const jobs = await source.search(ctx);
+    const jobs = api.id === "linkedin_google" ? await searchLinkedInViaGoogle({ ...ctx, pages: 1 }) : await source.search(ctx);
     return Response.json({ jobs: jobs.filter((job) => job.url).map((job) => jobToRecord(job, api.id)) });
   } catch (error) {
     return Response.json({ error: `${api.label} didn't answer: ${(error as Error).message}` }, { status: 502 });

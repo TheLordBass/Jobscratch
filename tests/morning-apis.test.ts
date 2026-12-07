@@ -117,6 +117,28 @@ describe("the morning run's official APIs", () => {
     expect(jobs[25]).toEqual(expect.objectContaining({ site: "google_jobs", source_name: "Google Jobs · LinkedIn" }));
   });
 
+  it("search LinkedIn via Google with Google's web search, one page a title", async () => {
+    process.env.SERPAPI_API_KEY = "serp-key";
+    await applyOps(fileBackend(process.env.JOBSCRATCH_DATA_FILE!), [{ key: "settings", value: { jobspy: { search: ["analyst"], sites: ["indeed"] }, googleJobsPages: 3, morningApis: ["linkedin_google"] } }]);
+    expect((await (await getSearches(helperRequest("/api/helper/searches"))).json()).apiSites).toEqual(["linkedin_google"]);
+    const fetched: URL[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      fetched.push(new URL(String(input)));
+      return answer({
+        organic_results: Array.from({ length: 10 }, (_, i) => ({
+          title: `Route Analyst ${i} at Acme · Manchester Area | LinkedIn`,
+          link: `https://uk.linkedin.com/jobs/view/route-analyst-at-acme-41234567${i}0`,
+        })),
+      });
+    });
+    const found = await searchSource(helperRequest("/api/helper/sources", { site: "linkedin_google", term: "Route Analyst", location: "Manchester" }));
+    const { jobs } = await found.json();
+    expect(fetched).toHaveLength(1);
+    expect(fetched[0].searchParams.get("engine")).toBe("google");
+    expect(jobs).toHaveLength(10);
+    expect(jobs[0]).toEqual(expect.objectContaining({ site: "linkedin_google", job_url: "https://www.linkedin.com/jobs/view/4123456700", company: "Acme" }));
+  });
+
   it("keep the Google Jobs pages already read when a later one fails", async () => {
     process.env.SERPAPI_API_KEY = "serp-key";
     await applyOps(fileBackend(process.env.JOBSCRATCH_DATA_FILE!), [{ key: "settings", value: { googleJobsPages: 2 } }]);
