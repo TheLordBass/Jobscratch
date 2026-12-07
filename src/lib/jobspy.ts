@@ -24,10 +24,11 @@ const SITE_NAMES: Record<string, string> = {
   // Not JobSpy: the official APIs the morning run also searches, through the app (lib/morning-apis.ts).
   reed: "Reed",
   google_jobs: "Google Jobs",
+  linkedin_google: "LinkedIn",
 };
 
 /** Records from official APIs rather than JobSpy: not labelled "(JobSpy)". */
-const API_SITES = new Set(["reed", "google_jobs"]);
+const API_SITES = new Set(["reed", "google_jobs", "linkedin_google"]);
 
 const PERIOD_INTERVALS: Record<SalaryPeriod, string> = { year: "yearly", month: "monthly", week: "weekly", day: "daily", hour: "hourly" };
 

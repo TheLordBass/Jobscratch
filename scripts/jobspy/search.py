@@ -31,7 +31,7 @@ from datetime import datetime, timedelta, timezone
 SITES = ["indeed", "linkedin", "glassdoor", "google", "zip_recruiter"]
 # Official job APIs the morning run searches too, through JobScratch (its /api/helper/sources, with the
 # keys set on the server), so it isn't left with nothing when a site blocks JobSpy.
-API_SITES = {"reed": "Reed", "google_jobs": "Google Jobs"}
+API_SITES = {"reed": "Reed", "google_jobs": "Google Jobs", "linkedin_google": "LinkedIn via Google"}
 
 # The columns JobScratch reads; the rest of JobSpy's output is left out.
 FIELDS = [

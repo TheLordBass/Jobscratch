@@ -108,8 +108,10 @@ def search_options(body):
         raise BadRequest("Send the search as a JSON object")
     # Official APIs searched through the app (the morning run only: see scheduled.py).
     api_sites = body.get("apiSites") or []
-    if not isinstance(api_sites, list) or any(site not in search.API_SITES for site in api_sites):
-        raise BadRequest("apiSites must be some of: " + ", ".join(search.API_SITES))
+    if not isinstance(api_sites, list):
+        raise BadRequest("apiSites must be a list")
+    # One this copy of the scripts doesn't know yet (the app was updated first) is left out, not a failed run.
+    api_sites = [site for site in api_sites if site in search.API_SITES]
     sites = body.get("sites")
     if not sites and not api_sites:
         sites = ["indeed", "linkedin"]
