@@ -330,6 +330,20 @@ class OfficialApis(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertEqual(len(jobs), 2)
 
+    def test_a_site_with_a_plan_runs_only_todays_searches(self):
+        # Google Jobs has a plan without "data analyst" (today's SerpApi share is used up); Reed has none.
+        self.run_with(
+            search=["Data Analyst", "BI Analyst"],
+            api_plan={"google_jobs": {("bi analyst", "manchester")}},
+        )
+        self.assertEqual(
+            self.searched, [("reed", "Data Analyst"), ("reed", "BI Analyst"), ("google_jobs", "BI Analyst")]
+        )
+        self.searched.clear()
+        # Nothing at all for the APIs today: no API steps.
+        self.run_with(api_sites=["google_jobs"], api_plan={"google_jobs": set()})
+        self.assertEqual(self.searched, [])
+
     def test_without_the_app_to_ask_the_apis_are_left_out(self):
         _, _, _ = self.run_with(api_search=None)
         self.assertEqual(self.searched, [])

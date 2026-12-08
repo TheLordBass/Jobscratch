@@ -1,7 +1,8 @@
 import { COUNTRIES } from "@/lib/format";
 import { openForHelper } from "@/lib/helper-request";
-import { DEFAULT_JOBSPY_SEARCH, MORNING_APIS, type HelperSearch, type JobspySite, type MorningApi } from "@/lib/jobspy-helper";
+import { DEFAULT_JOBSPY_SEARCH, MAX_GOOGLE_JOBS_PAGES, MORNING_APIS, type HelperSearch, type JobspySite, type MorningApi } from "@/lib/jobspy-helper";
 import { morningHours, morningIndex, planMornings, type JobspyList, type ListSearch } from "@/lib/jobspy-lists";
+import { SERPAPI_SITES, dailyAllowance, planSerpApiSearches, serpApiAccount, type PlannedSearch } from "@/lib/serpapi-budget";
 import { readValue } from "@/lib/server-data";
 import { SOURCE_BY_ID, missingEnvKeys } from "@/lib/sources";
 
@@ -14,6 +15,7 @@ interface SavedSettings {
   jobspySkip?: JobspySite[];
   /** Official APIs the morning run searches too. */
   morningApis?: MorningApi[];
+  googleJobsPages?: number;
 }
 
 /** What a morning run searches: the helper's options, plus the title lists' searches when there are any. */
@@ -22,7 +24,33 @@ type MorningSearch = HelperSearch & {
   batch?: { index: number; count: number };
   /** Official APIs to search too, through /api/helper/sources: those chosen whose keys are set. */
   apiSites: MorningApi[];
+  /**
+   * The (title, place) searches to run today on each SerpApi site; the other APIs run every search.
+   * As many as today's share of the plan allows, taken in turn (lib/serpapi-budget.ts).
+   */
+  apiPlan?: Partial<Record<MorningApi, [string, string][]>>;
+  /** For the log: SerpApi searches left this month (null if it didn't say), and today's share of them. */
+  serpApi?: { left: number | null; today: number };
 };
+
+/** Today's SerpApi searches, when the run searches a SerpApi site. */
+async function serpApiPlan(
+  settings: SavedSettings | null,
+  apiSites: MorningApi[],
+  searches: PlannedSearch[],
+): Promise<Pick<MorningSearch, "apiPlan" | "serpApi">> {
+  const key = process.env.SERPAPI_API_KEY;
+  if (!key || !apiSites.some((site) => SERPAPI_SITES.includes(site))) return {};
+  const account = await serpApiAccount(key, AbortSignal.timeout(10_000));
+  const today = dailyAllowance(account);
+  const pages = Math.min(Math.max(Math.floor(Number(settings?.googleJobsPages)) || 1, 1), MAX_GOOGLE_JOBS_PAGES);
+  // The searches used so far this month mark where the last run stopped, so today's carries on from there.
+  const plan = planSerpApiSearches(searches, apiSites, today, account?.used ?? 0, { google_jobs: pages });
+  const apiPlan = Object.fromEntries(
+    Object.entries(plan).map(([site, planned]) => [site, (planned ?? []).map((s): [string, string] => [s.term, s.location])]),
+  );
+  return { apiPlan, serpApi: { left: account?.left ?? null, today } };
+}
 
 /**
  * GET /api/helper/searches, for the scheduled JobSpy run on the user's computer: today's searches,
@@ -58,6 +86,7 @@ export async function GET(request: Request) {
       searches: mornings[index],
       batch: { index, count: mornings.length },
       apiSites,
+      ...(await serpApiPlan(settings, apiSites, mornings[index])),
     };
     return Response.json(search);
   }
@@ -68,6 +97,14 @@ export async function GET(request: Request) {
       { status: 404 },
     );
   }
-  const search: MorningSearch = { ...saved, country, hours: morningHours(1, saved.hours), apiSites };
+  const places = saved.location.filter((place) => place.trim());
+  const searches = saved.search.flatMap((term) => (places.length ? places : [""]).map((location) => ({ term, location })));
+  const search: MorningSearch = {
+    ...saved,
+    country,
+    hours: morningHours(1, saved.hours),
+    apiSites,
+    ...(await serpApiPlan(settings, apiSites, searches)),
+  };
   return Response.json(search);
 }

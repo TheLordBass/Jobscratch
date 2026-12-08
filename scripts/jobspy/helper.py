@@ -102,6 +102,27 @@ def search_pairs(value):
     return pairs
 
 
+def api_plan(value):
+    """
+    The searches to run today on each API site that has a plan (SerpApi's: within today's share of
+    the plan), as {site: {(title, place), …}} in lower case. A site with no plan runs every search.
+    """
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise BadRequest("apiPlan must be an object")
+    plan = {}
+    for site, searches in value.items():
+        if site not in search.API_SITES:
+            continue
+        if not isinstance(searches, list) or not all(
+            isinstance(pair, list) and len(pair) == 2 and all(isinstance(part, str) for part in pair) for pair in searches
+        ):
+            raise BadRequest("apiPlan must list [title, place] searches for each site")
+        plan[site] = {(term.strip().lower(), place.strip().lower()) for term, place in searches}
+    return plan
+
+
 def search_options(body):
     """The app's request as search.py's options, checked."""
     if not isinstance(body, dict):
@@ -137,6 +158,7 @@ def search_options(body):
         pairs=pairs,
         sites=list(dict.fromkeys(sites)),
         api_sites=list(dict.fromkeys(api_sites)),
+        api_plan=api_plan(body.get("apiPlan")),
         distance=whole_number(body.get("distance"), "distance", 1, 200, 50),
         results=whole_number(body.get("results"), "results", 1, 100, 25),
         hours=whole_number(body.get("hours"), "hours", 1, 24 * 60, None),

@@ -355,6 +355,11 @@ def run(config, scrape_jobs, keep_awake=lambda on: None, upload_call=call, prepa
     )
     names = options.sites + [search.API_SITES[site] for site in options.api_sites]
     search.log(f"Searching {', '.join(names)} for {len(terms)} job titles{where} ({len(searches)} searches{part})…")
+    serp = saved.get("serpApi") or {}
+    if options.api_plan and "today" in serp:
+        planned = ", ".join(f"{search.API_SITES[site]} {len(planned)}" for site, planned in options.api_plan.items())
+        left = f"{serp['left']} SerpApi searches left this month" if serp.get("left") is not None else "SerpApi didn't say how many searches are left"
+        search.log(f"    {left}; up to {serp['today']} today, titles in turn: {planned}.")
     # Searching, sending and preparing all pause while the internet's down, and carry on once it's back.
     online = online or (lambda: is_online(config["url"]))
     uploader = Uploader(config, started_at, saved.get("batch"), upload_call, online=online)

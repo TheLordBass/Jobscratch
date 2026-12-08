@@ -124,7 +124,7 @@ export function TitleLists() {
           <p className="muted text-xs">
             {!searchesAnything
               ? "Every site is left out, so the morning run won’t search. Tick one to start it again."
-              : "Untick a site to leave it out of the morning run for now (say, while it’s blocking searches); searches from the form below still use it. Reed and Google Jobs are official APIs the app searches, not scraped, so they can’t block the run. Google Jobs uses one SerpApi search per title and page each morning (fewer when a title has fewer jobs). LinkedIn via Google finds LinkedIn’s job pages through Google (LinkedIn itself is never contacted), with Google’s short snippet instead of the full description; one SerpApi search per title."}
+              : "Untick a site to leave it out of the morning run for now (say, while it’s blocking searches); searches from the form below still use it. Reed and Google Jobs are official APIs the app searches, not scraped, so they can’t block the run. Google Jobs uses one SerpApi search per title and page each morning (fewer when a title has fewer jobs). LinkedIn via Google finds LinkedIn’s job pages through Google (LinkedIn itself is never contacted), with Google’s short snippet instead of the full description; one SerpApi search per title. The two share your SerpApi plan: each morning the run spends an even share of the searches left until the plan renews and takes the titles in turn, so on the free plan (250 a month) each title comes round every few days rather than every morning."}
           </p>
         </fieldset>
 
