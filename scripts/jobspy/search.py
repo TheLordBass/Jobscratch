@@ -516,12 +516,18 @@ def run_searches(scrape_jobs, args, on_progress=None, should_stop=None, on_found
         log(f"[{index + 1}/{len(steps)}] Searching {names} for {searched}…")
 
         records, attempt, redone = [], 0, 0
+        each = []
         for site in sites if api else []:
             try:
-                records += api_search(site, term, location)
+                found = api_search(site, term, location)
             except Exception as error:  # One that fails shouldn't lose the others.
                 log(f"    {API_SITES[site]} failed: {error}")
                 failed.append(f"{API_SITES[site]}: {searched}")
+                continue
+            records += found
+            each.append(f"{API_SITES[site]} {len(found)}")
+        if len(each) > 1:
+            log(f"    {', '.join(each)}")
         while not api:
             attempt += 1
             started = time.monotonic()

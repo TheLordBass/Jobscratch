@@ -330,6 +330,16 @@ class OfficialApis(unittest.TestCase):
         self.assertEqual(calls, [])
         self.assertEqual(len(jobs), 2)
 
+    def test_the_log_says_how_many_each_api_found(self):
+        logged = []
+        original = search.log
+        search.log = logged.append
+        try:
+            self.run_with(api_search=lambda site, term, place: [{"site": "reed", "job_url": f"https://www.reed.co.uk/jobs/{site}/1"}])
+        finally:
+            search.log = original
+        self.assertIn("    Reed 1, Google Jobs 1", logged)
+
     def test_a_site_with_a_plan_runs_only_todays_searches(self):
         # Google Jobs has a plan without "data analyst" (today's SerpApi share is used up); Reed has none.
         self.run_with(
