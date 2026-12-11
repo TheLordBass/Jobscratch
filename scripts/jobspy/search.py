@@ -448,7 +448,15 @@ def run_searches(scrape_jobs, args, on_progress=None, should_stop=None, on_found
         )
     # The APIs go after JobSpy's other sites and before LinkedIn's slow, spaced-out searches.
     linkedin_at = next((i for i, step in enumerate(steps) if is_slow(step)), len(steps))
-    steps[linkedin_at:linkedin_at] = [(term, place, api_sites) for term, place in searches] if api_sites else []
+    # A site with a plan (SerpApi's, kept within today's share of it) runs only the searches in it.
+    api_plan = getattr(args, "api_plan", None) or {}
+
+    def api_sites_for(term, place):
+        key = (term.strip().lower(), place.strip().lower())
+        return [site for site in api_sites if site not in api_plan or key in api_plan[site]]
+
+    api_steps = [(term, place, api_sites_for(term, place)) for term, place in searches] if api_sites else []
+    steps[linkedin_at:linkedin_at] = [step for step in api_steps if step[2]]
     stopped = lambda: bool(should_stop and should_stop())  # noqa: E731
     took = {"fast": [], "slow": []}
 
@@ -508,12 +516,18 @@ def run_searches(scrape_jobs, args, on_progress=None, should_stop=None, on_found
         log(f"[{index + 1}/{len(steps)}] Searching {names} for {searched}…")
 
         records, attempt, redone = [], 0, 0
+        each = []
         for site in sites if api else []:
             try:
-                records += api_search(site, term, location)
+                found = api_search(site, term, location)
             except Exception as error:  # One that fails shouldn't lose the others.
                 log(f"    {API_SITES[site]} failed: {error}")
                 failed.append(f"{API_SITES[site]}: {searched}")
+                continue
+            records += found
+            each.append(f"{API_SITES[site]} {len(found)}")
+        if len(each) > 1:
+            log(f"    {', '.join(each)}")
         while not api:
             attempt += 1
             started = time.monotonic()

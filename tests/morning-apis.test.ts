@@ -65,6 +65,32 @@ describe("the morning run's official APIs", () => {
     expect(search.apiSites).toEqual(["reed"]);
   });
 
+  it("plan today's SerpApi searches within an even share of what's left of the plan", async () => {
+    const backend = fileBackend(process.env.JOBSCRATCH_DATA_FILE!);
+    await applyOps(backend, [
+      {
+        key: "settings",
+        value: {
+          jobspy: { search: ["Data Analyst", "BI Analyst", "Data Steward"], location: ["Leeds"], sites: ["indeed"] },
+          morningApis: ["reed", "google_jobs", "linkedin_google"],
+        },
+      },
+    ]);
+    process.env.REED_API_KEY = "reed-key";
+    process.env.SERPAPI_API_KEY = "serp-key";
+    vi.useFakeTimers({ now: new Date("2026-12-08T07:00:00Z"), toFake: ["Date"] });
+    // 6 left over 2 days: 3 today, carrying on from the 5th search (used: 4).
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(answer({ total_searches_left: 6, this_month_usage: 4, plan_renewal_date: "2026-12-10" }));
+    const search = await (await getSearches(helperRequest("/api/helper/searches"))).json();
+    vi.useRealTimers();
+    expect(search.apiSites).toEqual(["reed", "google_jobs", "linkedin_google"]);
+    expect(search.serpApi).toEqual({ left: 6, today: 3 });
+    expect(search.apiPlan).toEqual({
+      google_jobs: [["Data Steward", "Leeds"], ["Data Analyst", "Leeds"]],
+      linkedin_google: [["Data Steward", "Leeds"]],
+    });
+  });
+
   it("search Reed for one title, and give a Reed job's full description", async () => {
     process.env.REED_API_KEY = "reed-key";
     const fetched: string[] = [];

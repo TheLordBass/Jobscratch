@@ -221,6 +221,17 @@ class LinkedInPace(unittest.TestCase):
             self.assertEqual(options.linkedin_pace, used, f"asked for {asked}")
 
 
+class SerpApiPlan(unittest.TestCase):
+    def test_the_apps_plan_is_read_case_blind_and_unknown_sites_left_out(self):
+        options = helper.search_options(
+            {**SAVED_SEARCH, "apiSites": ["google_jobs"], "apiPlan": {"google_jobs": [["Data Analyst", "Manchester"]], "new_site": []}}
+        )
+        self.assertEqual(options.api_plan, {"google_jobs": {("data analyst", "manchester")}})
+        self.assertEqual(helper.search_options(SAVED_SEARCH).api_plan, {})
+        with self.assertRaises(helper.BadRequest):
+            helper.search_options({**SAVED_SEARCH, "apiPlan": {"google_jobs": ["Data Analyst"]}})
+
+
 class Preparing(unittest.TestCase):
     def preparer(self, answers):
         app = FakeJobScratch(prepare=answers)
